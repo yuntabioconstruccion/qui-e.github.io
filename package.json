@@ -1,0 +1,12 @@
+{
+  "name": "quine",
+  "version": "1.0.0",
+  "description": "Battle royale de trompos para el navegador.",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "python3 -m http.server 8000",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": { "node": ">=20" }
+}
