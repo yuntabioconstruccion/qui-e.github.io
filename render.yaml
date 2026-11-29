@@ -1,0 +1,16 @@
+# Configuración para publicar el juego en línea en Render (plan gratuito).
+services:
+  - type: web
+    name: quine
+    runtime: node
+    plan: free
+    region: virginia
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /salud
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Firma los perfiles guardados en cada navegador. Render la crea sola.
+      - key: CLAVE_RANKING
+        generateValue: true

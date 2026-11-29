@@ -17,6 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: npm install --no-audit --no-fund
       - run: npm test
 
   deploy:
@@ -37,7 +38,7 @@ jobs:
       - name: Reunir solo lo que necesita el juego
         run: |
           mkdir _site
-          cp -r index.html css js fonts _site/
+          cp public/index.html _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

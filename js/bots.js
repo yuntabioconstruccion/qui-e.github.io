@@ -71,7 +71,7 @@
       if (d < near) { near = d; threat = o; }
       if (d > view && !duel && !t.boss) continue;
       let score = -d / 140 + ((t.spin - o.spin) / 40) * (b.styleName === 'carronero' ? 2 : 1) - (o.r - t.r) / 18;
-      if (o.isPlayer) score += s.focus;
+      if (o.human) score += s.focus;
       if (o === b.target) score += 0.6;
       if (score > best) { best = score; target = o; }
     }

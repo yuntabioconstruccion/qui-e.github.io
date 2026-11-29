@@ -9,13 +9,13 @@ const DT = 1 / 60;
 const quiet = (mode) => {
   const s = sim.createMatch({ mode: mode || 'clasico', seed: 5, player: { stats: {} } });
   s.blocks = []; s.pickups = []; s.eventTimer = 1e9;
-  for (const t of s.tops) { t.brain = t.isPlayer ? null : t.brain; }
+  for (const t of s.tops) { t.brain = t.human ? null : t.brain; }
   return s;
 };
 /** Deja solo al jugador y a un rival quietos, frente a frente. */
 function faceOff() {
   const s = quiet('duelo');
-  const [a, b] = [s.player, s.tops.find((t) => !t.isPlayer)];
+  const [a, b] = [s.player, s.tops.find((t) => !t.human)];
   b.brain = null;
   Object.assign(a, { x: -70, y: 0, vx: 0, vy: 0 });
   Object.assign(b, { x: 70, y: 0, vx: 0, vy: 0 });
@@ -121,5 +121,23 @@ test('un guardado dañado no rompe el juego', () => {
     assert.strictEqual(typeof save.chapas, 'number');
     assert.strictEqual(save.equip.trompo, 'clasico');
     assert.strictEqual(save.missions.length, 3);
+  }
+});
+
+test('la página publicada está al día con el código fuente', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const build = require('../tools/build.js');
+  const published = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.ok(published === build(), 'ejecuta "npm run build"');
+});
+
+test('la foto de la partida cabe con cualquier número de trompos', () => {
+  const wire = require('../js/wire.js').wire;
+  for (const mode of Object.keys(data.MODES)) {
+    const s = sim.createMatch({ mode, seed: 3, bots: false, live: true, humans: [{ name: 'a', stats: {} }, { name: 'b', stats: {} }] });
+    const copy = wire.mirror(wire.packStart(s, 3, 0), 2);
+    assert.strictEqual(copy.player.id, 2, mode);
+    assert.strictEqual(copy.pickups.length, s.pickups.length, mode);
   }
 });

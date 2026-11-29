@@ -1,7 +1,7 @@
 /* Arranque, bucle, cámara, efectos de la partida y marcador. */
 (function (Q) {
   'use strict';
-  const { art, fx, audio, ui, label, clamp, lerp } = Q;
+  const { art, fx, audio, ui, wire, label, clamp, lerp } = Q;
   const { TILT, C, INK } = art;
   const canvas = document.getElementById('game');
   const g = canvas.getContext('2d');
@@ -22,6 +22,11 @@
   let clock = 0, last = performance.now(), acc = 0;
   let shake = 0, slow = 0, flash = 0, flashColor = '255,46,136';
   let feed = [], banner = null, count = 0, overTimer = 0, tips = null, warnedOutside = 0, combo = 0, comboTime = 0;
+  let online = false;      // la partida en pantalla la calcula el servidor
+  let overlay = null;      // menú abierto en una partida en línea
+  let shown = '';          // cartas de mejora a la vista
+  let matchNo = 0, dashes = 0, sendClock = 0;
+  const intent = { dx: 0, dy: 0, brace: false };
 
   const today = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
   const seed = () => (Math.random() * 1e9) | 0;
@@ -34,55 +39,87 @@
   window.addEventListener('resize', resize);
 
   /* ---------- flujo ---------- */
-  function newMatch(opts) {
-    match = Q.createMatch(opts);
-    arena = art.paintArena(match.radius, opts.seed);
+  function stage(next, arenaSeed) {
+    match = next;
+    arena = art.paintArena(match.radius, arenaSeed);
     fx.clear(); feed = []; banner = null; slow = 0; shake = 0; flash = 0;
   }
+  const newMatch = (opts) => stage(Q.createMatch(opts), opts.seed);
   function demo() {
     newMatch({ mode: 'clasico', seed: seed(), trophies: 600 });
     cam.x = 0; cam.y = 0;
+  }
+  function release() {
+    mouse.left = mouse.right = mouse.space = mouse.click = false; mouse.keys.clear();
+    intent.dx = intent.dy = 0; intent.brace = false;
+  }
+  /** Cuenta atrás y a jugar; sirve igual solo o en línea. */
+  function begin(late) {
+    ui.clear();
+    overlay = null; shown = ''; acc = 0;
+    cam.x = match.player.x; cam.y = match.player.y; cam.z = zoomFor() * 0.7;
+    screen = late ? 'play' : 'count'; count = 3.2; overTimer = 0; combo = 0;
+    release();
+    mouse.x = view.w / 2; mouse.y = view.h / 2;
+    tips = save.practised ? null : { i: 0, t: 0 };
+    document.body.classList.add('playing');
+    audio.playing = true; audio.step = 0;
+    if (!late) audio.play('count');
+  }
+  function toMenu() {
+    online = false; overlay = null; shown = ''; overTimer = 0;
+    screen = 'menu'; audio.playing = !!audio.ctx; audio.intensity = 0;
+    document.body.classList.remove('playing');
+    demo();
   }
   const app = {
     get save() { return save; },
     today,
     persist() { Q.persist(storage, save); },
     applySettings() { audio.apply(save.settings); },
-    reset() { save = Q.newSave(); this.persist(); this.applySettings(); },
+    // El perfil en línea no se borra: es tu lugar en el Top Mundial.
+    reset() { const { name, profile } = save; save = Object.assign(Q.newSave(), { name, profile }); this.persist(); this.applySettings(); },
     play() {
+      if (Q.online.state.code) return;
       audio.unlock(); audio.apply(save.settings);
-      ui.clear();
-      const look = Q.loadout(save);
-      newMatch({ mode: save.mode, seed: seed(), trophies: save.trophies, player: look });
-      cam.x = match.player.x; cam.y = match.player.y; cam.z = zoomFor() * 0.7;
-      screen = 'count'; count = 3.2; overTimer = 0; combo = 0;
-      mouse.left = mouse.right = mouse.space = mouse.click = false; mouse.keys.clear();
-      mouse.x = view.w / 2; mouse.y = view.h / 2;
-      tips = save.practised ? null : { i: 0, t: 0 };
-      document.body.classList.add('playing');
-      audio.playing = true; audio.step = 0;
-      audio.play('count');
+      online = false;
+      const player = Object.assign(Q.loadout(save), { name: wire.cleanName(save.name) });
+      newMatch({ mode: save.mode, seed: seed(), trophies: save.trophies, player });
+      begin();
     },
+    toLobby() { toMenu(); if (Q.online.state.room) ui.lobby(); else ui.rooms(); },
     pick(id) {
-      if (!Q.chooseUpgrade(match, id)) return;
+      const p = match.player;
+      if (online) {
+        if (!p.pending || !p.pending.includes(id)) return;
+        Q.online.pick(id);
+        ui.clear();
+      } else if (!Q.chooseUpgrade(match, id)) return;
       audio.play('pick');
       const u = Q.UPGRADES.find((x) => x.id === id);
-      fx.text(match.player.x, match.player.y, u.name, C.verde, 36, 130);
-      fx.ring(match.player.x, match.player.y, C.verde, 150, 0.6);
+      fx.text(p.x, p.y, u.name, C.verde, 36, 130);
+      fx.ring(p.x, p.y, C.verde, 150, 0.6);
+      if (online) return;
       if (match.pending) ui.choose(match.pending, match);
       else { ui.clear(); screen = 'play'; document.body.classList.add('playing'); }
     },
     pause() {
       if (screen !== 'play' && screen !== 'count') return;
-      app.resumeTo = screen; screen = 'pause';
-      mouse.left = mouse.right = mouse.space = false; mouse.keys.clear();
-      audio.playing = false; document.body.classList.remove('playing'); ui.pause();
-    },
-    resume() { ui.clear(); screen = app.resumeTo || 'play'; audio.playing = true; document.body.classList.add('playing'); },
-    quit() {
-      screen = 'menu'; audio.playing = !!audio.ctx; audio.intensity = 0;
+      release();
       document.body.classList.remove('playing');
-      demo(); ui.home();
+      // En línea no se puede parar el mundo: solo se abre un menú.
+      if (online) { overlay = 'menu'; ui.matchMenu(); return; }
+      app.resumeTo = screen; screen = 'pause';
+      audio.playing = false; ui.pause();
+    },
+    resume() {
+      ui.clear(); document.body.classList.add('playing');
+      if (online) { overlay = null; shown = ''; return; }
+      screen = app.resumeTo || 'play'; audio.playing = true;
+    },
+    quit() {
+      Q.online.leave();
+      toMenu(); ui.home();
     },
   };
 
@@ -90,6 +127,7 @@
     screen = 'over';
     document.body.classList.remove('playing');
     const r = match.result;
+    overlay = null; shown = ''; overTimer = 0;
     save.practised = true;
     const gain = Q.reward(save, r, today());
     app.persist();
@@ -97,6 +135,53 @@
     audio.play(r.win ? 'win' : 'lose');
     ui.results(r, gain);
   }
+
+  /* ---------- en línea ---------- */
+  /** El resultado que manda el servidor, con los campos que usa el juego. */
+  function cleanResult(raw) {
+    const r = { mode: Q.MODES[raw && raw.mode] ? raw.mode : 'clasico', win: !!(raw && raw.win), friendly: true };
+    for (const k of ['place', 'total', 'kills', 'level', 'hits', 'parries', 'canicas', 'chapas', 'pickups', 'damage', 'time', 'bossDamage']) {
+      r[k] = clamp(Number(raw && raw[k]) || 0, 0, 100000);
+    }
+    r.place = Math.max(1, r.place); r.total = Math.max(2, r.total);
+    return r;
+  }
+  Q.online.on({
+    change() {
+      const room = Q.online.state.room;
+      if (screen === 'menu') {
+        if (room && ['home', 'rooms', 'gate', 'lobby'].includes(ui.current)) ui.lobby();
+        else if (!room && ui.current === 'lobby') ui.rooms();
+        else ui.refresh();
+      } else if (online && screen !== 'over' && !match.over && room && !room.playing) app.toLobby();
+    },
+    chat(message) { ui.chatLine(message); },
+    start(msg) {
+      if (overTimer > 0 && match.result && screen !== 'over') endMatch();
+      stage(wire.mirror(msg.start, msg.you), msg.start.seed);
+      if (!match.player) return toMenu();
+      online = true; matchNo = msg.m; dashes = 0; sendClock = 0;
+      audio.unlock(); audio.apply(save.settings);
+      begin(msg.late);
+    },
+    frame(data) { if (online && !match.over) wire.applyFrame(match, data); },
+    delta(msg) {
+      if (!online || screen === 'over') return;
+      wire.applyChanges(match, msg.d);
+      for (const e of wire.unpackEvents(match, msg.ev || [])) react(e);
+    },
+    over(msg) {
+      if (!online || match.over || msg.m !== matchNo) return;
+      match.over = true;
+      match.result = Object.assign(cleanResult(msg.result), { world: { coins: Number(msg.coins) || 0, points: Number(msg.points) || 0 } });
+      react({ type: 'over', win: match.result.win });
+    },
+    left(why) {
+      if (overTimer > 0 && match.result) endMatch();
+      toMenu(); ui.rooms(); ui.toast(why);
+    },
+    notice(text) { ui.toast(text); },
+  });
 
   /* ---------- avisos de la partida ---------- */
   function announce(text, color, sub) { banner = { text, color, sub, t: 0 }; }
@@ -110,10 +195,11 @@
     const quiet = screen === 'menu';
     const snd = (name, vol) => { if (!quiet) audio.play(name, vol); };
     if (e.type === 'bump') {
-      const v = near(e.x, e.y) * (e.player ? 1 : 0.45);
+      const mine = e.top === p || e.other === p;
+      const v = near(e.x, e.y) * (mine ? 1 : 0.45);
       snd('bump', v);
       fx.sparks(e.x, e.y, 3 + Math.min(10, e.force / 60), C.amarillo, 220 + e.force * 0.4);
-      if (e.player) jolt(2 + e.force / 130);
+      if (mine) jolt(2 + e.force / 130);
     } else if (e.type === 'clash') {
       const mine = e.top === p || e.other === p;
       snd('clash', near(e.x, e.y) * (mine ? 1 : 0.5));
@@ -149,10 +235,10 @@
       else if (t === p) line = who ? `${who} te sacó` : 'Dejaste de girar';
       feed.unshift({ text: line, mine: e.killer === p || t === p, t: 0 });
       feed.length = Math.min(feed.length, 5);
-      if (e.killer === p) {
+      if (p && e.killer === p) {
         snd('kill'); jolt(20); slow = 0.45;
         const names = ['¡FUERA!', '¡DOBLETE!', '¡TRIPLETE!', '¡IMPARABLE!', '¡ABUSIVO!', '¡LEYENDA!'];
-        announce(names[Math.min(names.length - 1, p.kills - 1)], C.amarillo, e.first ? `Primera sangre: ${t.name}` : `Sacaste a ${t.name}`);
+        announce(names[clamp(p.kills - 1, 0, names.length - 1)], C.amarillo, e.first ? `Primera sangre: ${t.name}` : `Sacaste a ${t.name}`);
         fx.burst(p.x, p.y, 40, [C.fucsia, C.amarillo, C.celeste, C.verde], 480, 'square', 9);
       }
       if (t === p) { jolt(26); flash = 0.7; flashColor = '255,46,136'; slow = 0.8; announce(e.cause === 'borde' ? '¡TE CAÍSTE!' : '¡QUIÑADO!', C.fucsia); }
@@ -171,7 +257,7 @@
       if (e.kind === 'pila') { fx.text(p.x, p.y, '+GIRO', C.verde, 30); fx.ring(p.x, p.y, C.verde, 100); }
       if (e.prize) announce({ aji: '¡AJÍ!', escudo: '¡ESCUDO!', iman: '¡IMÁN!', chancla: '¡CHANCLA VA!' }[e.prize], C.verde, { aji: 'Más velocidad', escudo: 'Nada te hace daño un momento', iman: 'Todo viene hacia ti', chancla: 'Para tu rival más cercano' }[e.prize]);
     } else if (e.type === 'warn') {
-      if (e.kind === 'chancla') { snd('warn', e.onPlayer ? 1 : 0.35); if (e.onPlayer) announce('¡LA CHANCLA!', C.naranja, 'Sal del círculo'); }
+      if (e.kind === 'chancla') { const mine = e.top === p; snd('warn', mine ? 1 : 0.35); if (mine) announce('¡LA CHANCLA!', C.naranja, 'Sal del círculo'); }
       else if (e.kind === 'canicon') { snd('warn', 0.8); announce('¡CANICÓN!', C.celeste, 'Quítate de la franja'); }
       else { snd('caja', 0.7); announce('¡LLUVIA DE CHAPAS!', C.amarillo); }
     } else if (e.type === 'slam') {
@@ -180,9 +266,9 @@
       fx.text(e.x, e.y, '¡PLAF!', C.amarillo, 64, 150);
       jolt(24 * near(e.x, e.y));
     } else if (e.type === 'spring') {
-      snd('spring', near(e.x, e.y) * (e.player ? 1 : 0.4)); fx.ring(e.x, e.y, C.celeste, 110, 0.35);
+      snd('spring', near(e.x, e.y) * (e.top === p ? 1 : 0.4)); fx.ring(e.x, e.y, C.celeste, 110, 0.35);
     } else if (e.type === 'wall') {
-      fx.dust(e.x, e.y, 6, 'rgba(255,150,100,'); if (e.player) { snd('bump'); jolt(8); }
+      fx.dust(e.x, e.y, 6, 'rgba(255,150,100,'); if (e.top === p) { snd('bump'); jolt(8); }
     } else if (e.type === 'wave') {
       fx.ring(e.x, e.y, C.fucsia, e.r * 1.15, 0.4, 20);
     } else if (e.type === 'bolt') {
@@ -200,41 +286,77 @@
   }
 
   /* ---------- bucle de juego ---------- */
+  /** Lo que pide la persona sentada aquí: hacia dónde ir, parar y quiñar. */
   function readInput() {
     const p = match.player;
-    if (p.brain) return; // en las pruebas automáticas maneja un bot
-    let dx = 0, dy = 0;
+    intent.dx = intent.dy = 0; intent.brace = false;
+    const click = mouse.click;
+    mouse.click = false;
+    if (overlay || document.hidden) return false;
     const k = mouse.keys;
     const kx = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
     const ky = (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) - (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0);
-    if (kx || ky) { dx = kx; dy = ky; }
+    if (kx || ky) { intent.dx = kx; intent.dy = ky; }
     else {
       const sx = view.w / 2 + (p.x - cam.x) * cam.z, sy = view.h / 2 + (p.y - cam.y) * TILT * cam.z;
       const mx = (mouse.x - sx) / cam.z, my = (mouse.y - sy) / cam.z / TILT;
       const d = Math.hypot(mx, my);
-      if (d > 12) { const m = Math.min(1, d / 150); dx = (mx / d) * m; dy = (my / d) * m; }
+      if (d > 12) { const m = Math.min(1, d / 150); intent.dx = (mx / d) * m; intent.dy = (my / d) * m; }
     }
-    p.input.dx = dx; p.input.dy = dy;
-    p.input.brace = mouse.right || mouse.space;
-    if (mouse.click) p.input.dash = true;
-    mouse.click = false;
+    intent.brace = mouse.right || mouse.space;
+    return click;
   }
-
+  function drive() {
+    const p = match.player;
+    if (p.brain) return; // en las pruebas automáticas maneja un bot
+    const dash = readInput();
+    Object.assign(p.input, intent);
+    if (dash) p.input.dash = true;
+  }
   function tick(dt) {
-    if (screen === 'play' || screen === 'over') { if (screen === 'play' && match.player.alive) readInput(); }
+    const alive = screen === 'play' && match.player && match.player.alive;
+    if (alive) drive();
     if (screen === 'play' || screen === 'menu' || screen === 'over') {
       Q.step(match, dt);
       const events = match.events;
       match.events = [];
       for (const e of events) react(e);
     }
-    if (screen === 'play' && match.pending) {
+    if (screen === 'play' && !online && match.pending) {
       screen = 'choose';
       mouse.left = mouse.right = mouse.space = false;
       document.body.classList.remove('playing');
       ui.choose(match.pending, match);
     }
     if (screen === 'menu' && (match.over || match.alive <= 2 || match.t > 80)) demo();
+  }
+
+  /** En línea el navegador no calcula la partida: la dibuja y manda órdenes. */
+  function follow(dt) {
+    wire.advance(match, dt);
+    if (screen !== 'play' || match.over) return;
+    const dash = match.player.alive && readInput();
+    if (match.player.brain) return;
+    if (dash) dashes++;
+    Object.assign(match.player.input, intent);
+    sendClock += dt;
+    if (dash || sendClock >= 1 / 30) {
+      sendClock = 0;
+      sendInput();
+    }
+  }
+  function sendInput() {
+    Q.online.input([matchNo, Math.round(intent.dx * 100) / 100, Math.round(intent.dy * 100) / 100, intent.brace ? 1 : 0, dashes]);
+  }
+
+  /** En línea las cartas de mejora aparecen sin detener la partida. */
+  function liveCards() {
+    if (!online || screen !== 'play' || overlay) return;
+    const p = match.player;
+    const key = p.alive && p.pending && !match.over ? `${p.pending.join()}|${Object.values(p.up).reduce((a, b) => a + b, 0)}` : '';
+    if (key === shown) return;
+    shown = key;
+    if (key) ui.liveChoose(p.pending, match); else ui.clear();
   }
 
   const zoomFor = () => {
@@ -292,7 +414,11 @@
     const y = t.y * TILT, k = clamp(t.spin / t.maxSpin, 0, 1);
     g.save(); g.translate(t.x, y);
     g.fillStyle = 'rgba(10,0,20,.42)'; g.beginPath(); g.ellipse(7, 4, t.r * 1.05, t.r * 0.5, 0, 0, 6.29); g.fill();
-    if (t.isPlayer) {
+    if (t.human && t !== match.player && screen !== 'menu') {
+      g.strokeStyle = C.celeste; g.lineWidth = 5;
+      g.beginPath(); g.ellipse(0, 0, t.r * 1.55, t.r * 1.55 * TILT, 0, 0, 6.29); g.stroke();
+    }
+    if (t === match.player) {
       g.strokeStyle = C.amarillo; g.lineWidth = 5; g.setLineDash([16, 10]); g.lineDashOffset = -clock * 40;
       g.beginPath(); g.ellipse(0, 0, t.r * 1.55, t.r * 1.55 * TILT, 0, 0, 6.29); g.stroke(); g.setLineDash([]);
       const l = Math.hypot(t.input.dx, t.input.dy);
@@ -341,7 +467,8 @@
   function nameTag(t) {
     if (!t.alive || screen === 'menu') return;
     const x = t.x, y = t.y * TILT - t.r * 2.55 - 14, w = t.boss ? 170 : 62, k = clamp(t.spin / t.maxSpin, 0, 1);
-    if (!t.isPlayer) label(g, `${t.name}  ${t.level > 1 ? t.level : ''}`.trim(), x, y - 14, t.boss ? 34 : 19, t.boss ? C.fucsia : '#fff');
+    const mine = t === match.player;
+    label(g, `${t.name}  ${!mine && t.level > 1 ? t.level : ''}`.trim(), x, y - 14, t.boss ? 34 : mine || t.human ? 23 : 19, mine ? C.amarillo : t.boss ? C.fucsia : t.human ? C.celeste : '#fff');
     g.fillStyle = INK; g.fillRect(x - w / 2 - 3, y - 3, w + 6, 13);
     g.fillStyle = k > 0.5 ? C.verde : k > 0.25 ? C.amarillo : C.fucsia; g.fillRect(x - w / 2, y, w * k, 7);
   }
@@ -415,6 +542,10 @@
     g.fillStyle = C.naranja; g.strokeStyle = INK; g.lineWidth = 4; art.star(g, 40, 80, 14, 16, 13, 0); g.stroke(); g.fill();
     label(g, String(match.tally.chapas), 64, 82, 30, C.amarillo, 'left');
 
+    if (online && Q.online.state.ping !== null) label(g, `Ping ${Q.online.state.ping} ms`, 24, 118, 18, Q.online.state.ping > 200 ? C.fucsia : '#cdb6ee', 'left');
+    if (online && !Q.online.connected) label(g, 'Reconectando…', W / 2, H * 0.5, 44, C.fucsia);
+    if (online && !p.alive) label(g, 'Estás mirando. Esc para salir.', W / 2, H - 100, 26, C.celeste);
+
     // mapa
     const mr = 74, mx = W - mr - 20, my = mr + 20, sc = mr / (match.radius + 55);
     g.fillStyle = 'rgba(20,4,31,.82)'; g.beginPath(); g.arc(mx, my, mr + 5, 0, 6.29); g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
@@ -422,8 +553,9 @@
     for (const h of match.hazards) if (h.kind === 'chancla') { g.fillStyle = C.naranja; g.beginPath(); g.arc(mx + h.x * sc, my + h.y * sc, h.r * sc, 0, 6.29); g.fill(); }
     for (const t of match.tops) {
       if (!t.alive) continue;
-      g.fillStyle = t.isPlayer ? C.verde : t.boss ? C.fucsia : '#fff';
-      g.beginPath(); g.arc(mx + t.x * sc, my + t.y * sc, t.isPlayer ? 4.5 : t.boss ? 7 : 2.8, 0, 6.29); g.fill();
+      const me = t === p;
+      g.fillStyle = me ? C.verde : t.boss ? C.fucsia : t.human ? C.celeste : '#fff';
+      g.beginPath(); g.arc(mx + t.x * sc, my + t.y * sc, me || (t.human && !t.boss) ? 4.5 : t.boss ? 7 : 2.8, 0, 6.29); g.fill();
     }
     let fy = my + mr + 30;
     for (const f of feed) {
@@ -517,39 +649,48 @@
     if (match.player && screen !== 'menu' && screen !== 'over') drawHud(dt);
   }
 
-  function frame(now) {
-    const real = clamp((now - last) / 1000, 0, 0.1);
-    last = now;
+  function update(real) {
     const frozen = screen === 'pause' || screen === 'choose';
-    if (!frozen) {
-      clock += real;
-      const rate = slow > 0 ? 0.32 : 1;
-      slow = Math.max(0, slow - real);
-      shake *= Math.pow(0.0015, real);
-      flash = Math.max(0, flash - real * 1.5);
-      if (screen === 'count') {
-        const before = Math.ceil(count - 0.2);
-        count -= real;
-        const after = Math.ceil(count - 0.2);
-        if (after !== before) audio.play(after > 0 ? 'count' : 'go');
-        if (count <= 0) { screen = 'play'; mouse.click = false; }
-      }
+    if (frozen) return;
+    clock += real;
+    // La cámara lenta solo existe jugando solo.
+    const rate = slow > 0 && !online ? 0.32 : 1;
+    slow = Math.max(0, slow - real);
+    shake *= Math.pow(0.0015, real);
+    flash = Math.max(0, flash - real * 1.5);
+    if (screen === 'count') {
+      const before = Math.ceil(count - 0.2);
+      count -= real;
+      const after = Math.ceil(count - 0.2);
+      if (after !== before) audio.play(after > 0 ? 'count' : 'go');
+      if (count <= 0) { screen = 'play'; mouse.click = false; }
+    }
+    if (online) follow(real);
+    else {
       acc += real * rate;
       while (acc >= STEP) { tick(STEP); acc -= STEP; }
-      if (match.player && screen === 'play') {
-        const p = match.player, estela = Q.ESTELAS.find((e) => e.id === p.estela);
-        if (p.alive && estela && estela.colors.length && Math.hypot(p.vx, p.vy) > 60 && Math.random() < 0.55 * rate) fx.trail(p.x, p.y, estela);
-        audio.intensity = clamp(1 - (match.alive - 2) / (match.tops.length - 1), 0, 1);
-      }
-      if (screen !== 'menu') for (const t of match.tops) if (t.alive && t.boost > 0 && Math.random() < 0.3) fx.dust(t.x, t.y, 1, 'rgba(255,120,60,');
-      fx.update(real * rate);
-      moveCamera(real);
-      if (overTimer > 0 && screen === 'play') { overTimer -= real; if (overTimer <= 0) endMatch(); }
     }
-    audio.tick();
-    render(frozen ? 0 : real);
-    ui.animate(now / 1000);
+    liveCards();
+    if (match.player && screen === 'play') {
+      const p = match.player, estela = Q.ESTELAS.find((e) => e.id === p.estela);
+      if (p.alive && estela && estela.colors.length && Math.hypot(p.vx, p.vy) > 60 && Math.random() < 0.55 * rate) fx.trail(p.x, p.y, estela);
+      audio.intensity = clamp(1 - (match.alive - 2) / Math.max(1, match.tops.length - 1), 0, 1);
+    }
+    if (screen !== 'menu') for (const t of match.tops) if (t.alive && t.boost > 0 && Math.random() < 0.3) fx.dust(t.x, t.y, 1, 'rgba(255,120,60,');
+    fx.update(real * rate);
+    moveCamera(real);
+    if (overTimer > 0 && screen === 'play') { overTimer -= real; if (overTimer <= 0) endMatch(); }
+  }
+
+  function frame(now) {
+    // Se pide el siguiente cuadro primero: un error suelto no debe congelar el juego.
     requestAnimationFrame(frame);
+    const real = clamp((now - last) / 1000, 0, 0.1);
+    last = now;
+    update(real);
+    audio.tick();
+    render(screen === 'pause' || screen === 'choose' ? 0 : real);
+    ui.animate(now / 1000);
   }
 
   /* ---------- entrada ---------- */
@@ -563,26 +704,30 @@
   // Los navegadores no avisan un segundo botón con pointerdown: se vigila con mouse*.
   canvas.addEventListener('mousedown', (e) => { if (e.button === 2) mouse.right = true; if (e.button === 0 && !mouse.left) { mouse.left = true; if (screen === 'play') mouse.click = true; } });
   window.addEventListener('mouseup', (e) => { if (e.button === 0) mouse.left = false; if (e.button === 2) mouse.right = false; });
-  window.addEventListener('contextmenu', (e) => e.preventDefault());
+  // En las cajas de texto sí hace falta el menú, para pegar.
+  const typing = (el) => !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT');
+  window.addEventListener('contextmenu', (e) => { if (!typing(e.target)) e.preventDefault(); });
 
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing(e.target)) return;
     const inGame = screen === 'play' || screen === 'count';
     if (inGame && (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault();
     if (e.code === 'Space' && inGame) mouse.space = true;
     mouse.keys.add(e.code);
     if (e.repeat) return;
     if (e.code === 'KeyP' || e.code === 'Escape') {
-      if (inGame) app.pause();
+      if (online && overlay === 'menu') app.resume();
+      else if (inGame) app.pause();
       else if (screen === 'pause') app.resume();
-      else if (screen === 'menu' && ui.current !== 'home') ui.home();
+      else if (screen === 'menu' && ui.current !== 'home' && !Q.online.state.code) ui.home();
     }
-    if (screen === 'choose' && /^(Digit|Numpad)[123]$/.test(e.code)) {
+    if ((screen === 'choose' || (online && shown)) && match.pending && /^(Digit|Numpad)[123]$/.test(e.code)) {
       const id = match.pending[Number(e.code.slice(-1)) - 1];
       if (id) app.pick(id);
     }
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyJ') && screen === 'play') mouse.click = true;
-    if (e.code === 'Enter' && (screen === 'over' || (screen === 'menu' && ui.current === 'home')) && !(document.activeElement && document.activeElement.tagName === 'BUTTON')) { e.preventDefault(); app.play(); }
+    if (e.code === 'Enter' && (screen === 'over' || (screen === 'menu' && ui.current === 'home')) && !(document.activeElement && document.activeElement.tagName === 'BUTTON')) { e.preventDefault(); if (screen === 'over' && Q.online.state.code) app.toLobby(); else app.play(); }
     if (e.code === 'KeyM') { const on = !(save.settings.music || save.settings.sound); save.settings.music = save.settings.sound = on; app.applySettings(); app.persist(); ui.toast(on ? 'Sonido activado' : 'Sonido apagado'); }
     if (e.code === 'KeyF') {
       if (document.fullscreenElement) document.exitFullscreen();
@@ -590,19 +735,28 @@
     }
   });
   window.addEventListener('keyup', (e) => { mouse.keys.delete(e.code); if (e.code === 'Space') mouse.space = false; });
-  window.addEventListener('blur', () => app.pause());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) app.pause(); });
+  function away() {
+    if (!online) return app.pause();
+    release();
+    sendInput();
+  }
+  window.addEventListener('blur', away);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
   // El navegador solo permite sonar tras el primer gesto.
   window.addEventListener('pointerdown', () => { const first = !audio.ctx; audio.settings = save.settings; audio.unlock(); if (first && screen === 'menu') audio.playing = true; }, { once: true });
 
   // Acceso para las pruebas automáticas.
-  Q.debug = { get match() { return match; }, get screen() { return screen; }, get cam() { return cam; }, get view() { return view; }, app };
+  Q.debug = { get match() { return match; }, get screen() { return screen; }, get online() { return online; }, get cam() { return cam; }, get view() { return view; }, app };
 
   function boot() {
     resize();
     ui.init(app);
     demo();
     ui.home();
+    // Al entrar, primero el nombre; con un enlace de invitación, de ahí directo a la sala.
+    Q.online.init(app);
+    if (save.name) Q.online.connect();
+    ui.gate(new URLSearchParams(location.search).get('sala'));
     requestAnimationFrame(frame);
   }
   // Se espera a las letras para que la mesa se pinte con ellas.

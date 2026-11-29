@@ -1,12 +1,22 @@
 {
   "name": "quine",
-  "version": "1.0.0",
-  "description": "Battle royale de trompos para el navegador.",
+  "version": "2.0.0",
+  "description": "QUIÑE: battle royale de trompos en línea.",
   "license": "MIT",
   "private": true,
+  "main": "server.js",
   "scripts": {
-    "start": "python3 -m http.server 8000",
+    "start": "node server.js",
+    "build": "node tools/build.js",
     "test": "node --test tests/*.test.js"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.1"
+  }
 }

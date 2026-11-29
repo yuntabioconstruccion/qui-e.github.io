@@ -82,6 +82,7 @@
     mount('home', h('main', { class: 'screen home' },
       h('div', { class: 'topbar' }, rankBlock(s),
         h('div', { class: 'wallet' },
+          h('button', { class: 'purse who', id: 'rename', title: 'Cambiar nombre', onclick: clickable(() => gate()) }, h('b', null, nickname()), h('small', null, 'cambiar')),
           s.streak > 1 ? h('div', { class: 'purse', title: 'Podios seguidos: ganas más chapas' }, `Racha ${s.streak}`) : null,
           h('div', { class: 'purse', title: 'Chapas' }, price(s.chapas)))),
       h('div', { class: 'stage' },
@@ -95,12 +96,16 @@
               m.name, open ? null : h('small', null, `${m.unlock} trofeos`));
           })),
           h('p', { class: 'modetext' }, mode.text),
-          h('button', { class: 'btn big fucsia', id: 'play', onclick: clickable(() => app.play()) }, 'JUGAR')),
+          h('div', { class: 'go' },
+            h('button', { class: 'btn big fucsia', id: 'play', onclick: clickable(() => app.play()) }, 'JUGAR'),
+            h('button', { class: 'btn verde', id: 'online', onclick: clickable(() => rooms()) }, 'Jugar en línea'))),
         h('div', { class: 'hero' },
           preview(340, 340, spinning(s.equip, 100)),
           h('h2', null, trompo.name), h('p', null, trompo.text),
-          h('button', { class: 'btn celeste', onclick: clickable(() => { tab = 'trompo'; show('shop'); }) }, 'Cambiar trompo'))),
+          h('button', { class: 'btn celeste', onclick: clickable(() => { tab = 'trompo'; show('shop'); }) }, 'Cambiar trompo'),
+          Q.online.available() ? h('div', { class: 'openrooms' }, h('h3', null, 'Salas públicas'), h('div', { id: 'roomlist' }, roomRows(3))) : null)),
       h('nav', { class: 'nav' },
+        nav('Top Mundial', 'top', null, 'celeste'),
         nav('Tienda', 'shop'),
         nav('Mejoras', 'talents'),
         nav('Misiones', 'missions', claimable ? h('span', { class: 'badge' }, String(claimable)) : null),
@@ -110,10 +115,11 @@
         nav('Ajustes', 'settings'))));
   }
 
-  function panel(name, title, ...content) {
+  function panel(name, title, ...content) { framed(name, title, 'Volver', home, content); }
+  function framed(name, title, backText, back, content) {
     mount(name, h('section', { class: 'screen veil' }, h('div', { class: 'panel' },
       h('header', null,
-        h('button', { class: 'btn', id: 'back', onclick: clickable(home) }, 'Volver'),
+        h('button', { class: 'btn', id: 'back', onclick: clickable(back) }, backText),
         h('h1', { class: 'poster' }, title),
         h('div', { class: 'purse' }, price(app.save.chapas))),
       content)));
@@ -239,6 +245,7 @@
       ['La tiza se cierra', 'Fuera del círculo amarillo pierdes giro. En el borde de la mesa, te caes.'],
       ['Cuidado arriba', 'Un círculo parpadeante anuncia un chancletazo. La franja amarilla, una canica gigante.'],
       ['Cajas', 'Traen ají (velocidad), escudo, imán o una chancleta para tu rival más cercano.'],
+      ['En línea', 'Crea una sala pública o privada y comparte su enlace. Hasta 12 personas. Cada partida suma al Top Mundial.'],
       ['Teclas', 'P o Esc pausa. 1, 2 y 3 eligen mejora. M silencia. F pantalla completa. Enter juega otra.'],
     ];
     panel('help', 'Cómo jugar', h('div', { class: 'howto' }, rows.map(([t, p]) => h('div', { class: 'row', style: 'grid-template-columns:1fr' }, h('div', null, h('h3', null, t), h('p', null, p))))));
@@ -258,7 +265,214 @@
         } }, 'Borrar'))));
   }
 
+  /* ---------- en línea ---------- */
+  let problem = '';        // qué falló en el último intento
+  let chatDraft = '';
+
+  const nickname = () => Q.wire.cleanName(app.save.name);
+  const setName = (value) => { app.save.name = value; app.persist(); };
+  const nameInput = (id, onChange) => h('input', { id, maxlength: 14, value: app.save.name, placeholder: 'Tu nombre', autocomplete: 'nickname',
+    oninput: (e) => setName(e.target.value), onchange: onChange });
+  const NO_SERVER = 'Para jugar en línea, abre el juego desde su dirección web (la de tu servidor). Este archivo suelto solo permite jugar contra bots.';
+
+  async function attempt(action) {
+    problem = '';
+    toast('Conectando…');
+    problem = await action;
+    if (!problem) return;
+    if (current === 'gate') rooms(); else refresh(true);
+  }
+
+  /** La lista de salas abiertas; se actualiza sola. */
+  function roomRows(limit) {
+    const st = Q.online.state;
+    if (!st.ready) return h('p', { class: 'fine' }, 'Conectando con el servidor… si estaba dormido, tarda cerca de un minuto.');
+    if (!st.rooms.length) return h('p', { class: 'fine' }, 'No hay salas esperando. Crea la primera.');
+    const rows = st.rooms.slice(0, limit).map((r) => h('div', { class: 'roomrow' },
+      h('div', null, h('b', null, r.host), h('small', null, `${D.MODES[r.mode].name}, ${r.players} de ${r.max}`)),
+      h('button', { class: 'btn verde small', 'data-join': r.code, disabled: r.players >= r.max,
+        onclick: clickable(() => { if (!app.save.name.trim()) return gate(r.code); attempt(Q.online.join(r.code)); }) }, 'Unirse')));
+    if (st.rooms.length > limit) rows.push(h('button', { class: 'btn small', onclick: clickable(() => rooms()) }, `Ver las ${st.rooms.length} salas`));
+    return rows;
+  }
+
+  /** Antes de todo, el nombre. */
+  function gate(code) {
+    const enter = (e) => {
+      e.preventDefault();
+      Q.audio.unlock();
+      setName(nickname());
+      Q.online.connect();
+      Q.online.rename();
+      if (code) { rooms(); attempt(Q.online.join(code)); } else home();
+    };
+    mount('gate', h('section', { class: 'screen veil gate' },
+      h('form', { onsubmit: enter },
+        h('h1', { class: 'logo poster' }, 'QUIÑE'),
+        h('p', { class: 'claim' }, code ? `Te invitaron a la sala ${String(code).toUpperCase().slice(0, 9)}` : '¿Cómo te llamas?'),
+        nameInput('nick'),
+        h('button', { class: 'btn big fucsia', id: 'enter', type: 'submit' }, code ? 'Entrar a la sala' : 'Entrar'),
+        code ? h('button', { class: 'btn', type: 'button', onclick: clickable(() => { history.replaceState(null, '', location.pathname); home(); }) }, 'Ahora no') : null)));
+    const input = document.getElementById('nick');
+    input.focus(); input.select();
+  }
+
+  function profileLine() {
+    const r = app.save.profile.record;
+    return h('p', { class: 'fine', id: 'myprofile' }, `Tu perfil en línea. Victorias: ${r.victorias}, kills: ${r.kills}, monedas: ${r.monedas}, puntos: ${r.puntos}.`);
+  }
+
+  /** Crear una sala o entrar en una. */
+  function rooms() {
+    if (Q.online.state.room) return lobby();
+    if (!Q.online.available()) return panel('rooms', 'En línea', h('p', null, NO_SERVER));
+    Q.online.connect();
+    let code = '';
+    const create = (isPublic) => clickable(() => { setName(nickname()); attempt(Q.online.create(isPublic)); });
+    panel('rooms', 'En línea',
+      h('label', { class: 'field' }, h('span', null, 'Tu nombre'), nameInput('nick', () => Q.online.rename())),
+      problem ? h('p', { class: 'problem', role: 'alert' }, problem) : null,
+      h('div', { class: 'duo' },
+        h('div', { class: 'box' }, h('h2', null, 'Crear sala'),
+          h('p', null, 'Pública: aparece en la lista. Privada: solo entra quien tenga el código o el enlace.'),
+          h('div', { class: 'pair' },
+            h('button', { class: 'btn', id: 'create-public', onclick: create(true) }, 'Crear pública'),
+            h('button', { class: 'btn fucsia', id: 'create-private', onclick: create(false) }, 'Crear privada')),
+          h('h2', null, 'Entrar con código'),
+          h('form', { class: 'pair', onsubmit: (e) => { e.preventDefault(); setName(nickname()); attempt(Q.online.join(code)); } },
+            h('input', { id: 'code', maxlength: 9, placeholder: 'BR-1234', autocomplete: 'off', oninput: (e) => { code = e.target.value; } }),
+            h('button', { class: 'btn verde', id: 'join', type: 'submit' }, 'Entrar'))),
+        h('div', { class: 'box' }, h('h2', null, 'Salas públicas'), h('div', { id: 'roomlist' }, roomRows(30)))),
+      profileLine());
+  }
+
+  /** Redibuja solo lo que cambia con las noticias del servidor. */
+  function refresh(withProblem) {
+    if (withProblem && current === 'rooms') return rooms();
+    if (withProblem && current === 'lobby') return lobby();
+    const list = document.getElementById('roomlist');
+    if (list) list.replaceChildren(...[roomRows(current === 'home' ? 3 : 30)].flat());
+    const mine = document.getElementById('myprofile');
+    if (mine) mine.replaceWith(profileLine());
+  }
+
+  const exitRoom = () => { Q.online.leave(); problem = ''; chatDraft = ''; home(); };
+
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) {
+      const field = document.getElementById('link');
+      field.select();
+      if (!document.execCommand('copy')) return toast('Selecciona el enlace y cópialo con Ctrl+C');
+    }
+    toast('Enlace copiado. Pégalo en tu chat.');
+  }
+
+  const chatNode = (m) => h('p', { class: m.n ? '' : 'system' }, m.n ? [h('b', null, `${m.n}: `), m.t] : m.t);
+  function chatLine(message) {
+    const log = document.getElementById('chatlog');
+    if (!log) return;
+    log.append(chatNode(message));
+    while (log.childElementCount > 50) log.firstElementChild.remove();
+    log.scrollTop = log.scrollHeight;
+  }
+
+  /** La sala: quién está, qué se juega y el chat. */
+  function lobby() {
+    const room = Q.online.state.room;
+    if (!room) return rooms();
+    const host = room.youHost;
+    const change = (data) => clickable(async () => { const r = await Q.online.settings(data); if (r.error) toast(r.error); });
+
+    if (current !== 'lobby' || !document.getElementById('chatlog')) {
+      const send = async (e) => {
+        e.preventDefault();
+        const text = chatDraft.trim();
+        if (!text) return;
+        const reply = await Q.online.chat(text);
+        if (reply.error) return toast(reply.error);
+        chatDraft = '';
+        const field = document.getElementById('message');
+        if (field) field.value = '';
+      };
+      framed('lobby', 'Sala', 'Salir de la sala', exitRoom, [
+        h('div', { id: 'roomhead', class: 'roomhead' }),
+        h('div', { class: 'duo' },
+          h('div', { class: 'box', id: 'roombox' }),
+          h('div', { class: 'box' }, h('h2', null, 'Chat'),
+            h('div', { id: 'chatlog', class: 'chatlog', role: 'log' }, Q.online.state.chat.map(chatNode)),
+            h('form', { class: 'chatform', onsubmit: send },
+              h('input', { id: 'message', maxlength: 140, placeholder: 'Escribe y pulsa Enter', autocomplete: 'off', value: chatDraft, oninput: (e) => { chatDraft = e.target.value; } }),
+              h('button', { class: 'btn celeste', type: 'submit' }, 'Enviar'))))]);
+      const log = document.getElementById('chatlog');
+      log.scrollTop = log.scrollHeight;
+    }
+
+    const link = h('input', { id: 'link', class: 'link', readonly: true, value: Q.online.link(), onclick: (e) => e.target.select() });
+    document.getElementById('roomhead').replaceChildren(
+      h('b', { class: 'code poster', id: 'roomcode' }, room.code),
+      h('span', { class: 'tag' }, room.public ? 'Sala pública' : 'Sala privada'),
+      link,
+      h('button', { class: 'btn verde', id: 'copy', onclick: clickable(() => copy(Q.online.link())) }, 'Copiar enlace de invitación'));
+
+    const modes = Object.entries(D.MODES).map(([id, m]) => h('button', {
+      class: 'mode', 'data-room-mode': id, 'aria-pressed': String(room.mode === id), disabled: !host || room.playing, onclick: change({ mode: id }),
+    }, m.name));
+    const botsChoice = room.mode === 'mostro' ? null : host && !room.playing
+      ? h('button', { class: `btn small ${room.bots ? 'verde' : ''}`, id: 'bots', 'aria-pressed': String(room.bots), onclick: change({ bots: !room.bots }) }, room.bots ? 'Rellenar con bots: sí' : 'Rellenar con bots: no')
+      : h('p', null, room.bots ? 'Con bots' : 'Sin bots');
+    const visibility = host && !room.playing ? h('button', { class: 'btn small', id: 'visibility', onclick: change({ public: !room.public }) }, room.public ? 'Hacer privada' : 'Hacer pública') : null;
+    document.getElementById('roombox').replaceChildren(...[
+      h('h2', null, `Jugadores: ${room.players.length} de ${room.max}`),
+      h('ul', { class: 'people' }, room.players.map((p, i) => h('li', { class: i === room.you ? 'me' : '' },
+        p.host ? h('span', { class: 'crown', title: 'Anfitrión', 'aria-label': 'Anfitrión' }, '👑') : null, h('b', null, p.name), i === room.you ? h('small', null, 'tú') : null))),
+      h('div', { class: 'modes' }, modes),
+      h('p', null, D.MODES[room.mode].text),
+      h('div', { class: 'pair' }, botsChoice, visibility),
+      room.playing
+        ? h('p', { class: 'news' }, 'Hay una partida en marcha. Entras en la siguiente.')
+        : host ? h('button', { class: 'btn big fucsia', id: 'start', onclick: clickable(async () => { const r = await Q.online.start(); if (r.error) toast(r.error); }) }, 'Iniciar Partida')
+          : h('p', { class: 'news' }, 'Esperando a que el anfitrión inicie la partida.')].filter(Boolean));
+  }
+
+  /* ---------- Top Mundial ---------- */
+  function top() {
+    const body = h('div', null, h('p', null, 'Cargando…'));
+    panel('top', 'Top Mundial', body, profileLine());
+    if (!Q.online.available()) return body.replaceChildren(h('p', null, NO_SERVER));
+    Q.online.connect();
+    Q.online.top().then((reply) => {
+      if (!body.isConnected) return;
+      if (reply.error || !reply.lista) return body.replaceChildren(h('p', { class: 'problem' }, reply.error || 'No se pudo cargar.'));
+      if (!reply.lista.length) return body.replaceChildren(h('p', null, 'Todavía no hay partidas en línea. El primer puesto está libre.'));
+      const row = (r) => h('tr', { class: r.tu ? 'me' : '' }, [r.puesto, r.nombre, r.victorias, r.kills, r.monedas, r.puntos].map((v) => h('td', null, String(v))));
+      body.replaceChildren(h('div', { class: 'tablewrap' }, h('table', { class: 'ranking' },
+        h('thead', null, h('tr', null, ['Puesto', 'Nombre', 'Victorias', 'Kills', 'Monedas', 'Puntos'].map((t) => h('th', null, t)))),
+        h('tbody', null, reply.lista.map(row), reply.yo ? row(reply.yo) : null))),
+      h('p', { class: 'fine' }, 'Ordenado por victorias, luego kills y luego monedas. Cuentan las partidas en línea.'));
+      refresh();
+    });
+  }
+
   /* ---------- dentro de la partida ---------- */
+  function liveChoose(ids, match) {
+    mount('live', h('section', { class: 'live', 'aria-label': 'Elige una mejora' },
+      h('div', { class: 'cards' }, ids.map((id, i) => {
+        const u = D.UPGRADES.find((x) => x.id === id);
+        if (!u) return null;
+        return h('button', { class: 'card', 'data-upgrade': id, onclick: () => app.pick(id) },
+          h('h3', null, u.name), h('p', null, u.text), h('kbd', null, String(i + 1)));
+      }))));
+  }
+
+  function matchMenu() {
+    mount('pause', h('section', { class: 'screen veil pause', role: 'dialog' },
+      h('h1', { class: 'poster' }, 'Menú'),
+      h('p', null, 'La partida sigue: los demás no se detienen.'),
+      h('button', { class: 'btn big', id: 'resume', onclick: clickable(() => app.resume()) }, 'Seguir'),
+      h('button', { class: 'btn fucsia', id: 'leave', onclick: clickable(() => app.quit()) }, 'Salir de la sala')));
+  }
+
   function choose(ids, match) {
     mount('choose', h('section', { class: 'screen choose', role: 'dialog', 'aria-label': 'Elige una mejora' },
       h('h1', { class: 'poster' }, `¡Nivel ${match.player.level}!`),
@@ -296,18 +510,21 @@
       h('p', { class: 'sum' }, sum),
       h('div', { class: 'box' }, h('h2', null, 'Chapas'), lines, h('div', { class: 'line total' }, h('span', null, 'Total'), h('b', null, price(gain.total)))),
       h('div', { class: 'box' },
-        h('h2', null, `Trofeos ${gain.delta > 0 ? '+' : ''}${gain.delta}`), rankBlock(s),
+        h('h2', null, result.world ? 'Top Mundial' : `Trofeos ${gain.delta > 0 ? '+' : ''}${gain.delta}`),
+        result.world ? [h('p', { class: 'news' }, `+${result.world.coins} monedas y +${result.world.points} puntos`), profileLine()] : rankBlock(s),
         h('h2', { style: 'margin-top:10px' }, 'Misiones'),
         s.missions.map((m) => { const i = Q.missionInfo(m); return h('div', { class: 'mini' }, `${i.text}: ${i.progress}/${i.goal}${i.done ? ' ¡cobrar!' : ''}`, h('div', { class: 'bar' }, h('i', { style: `width:${(i.progress / i.goal) * 100}%` }))); }),
         news.map((n) => h('p', { class: 'news' }, n))),
-      h('div', { class: 'actions' },
-        h('button', { class: 'btn big fucsia', id: 'again', onclick: clickable(() => app.play()) }, 'OTRA'),
-        h('button', { class: 'btn', id: 'to-shop', onclick: clickable(() => { app.quit(); show('shop'); }) }, 'Tienda'),
-        h('button', { class: 'btn celeste', id: 'to-home', onclick: clickable(() => app.quit()) }, 'Inicio')))));
+      h('div', { class: 'actions' }, result.world && Q.online.state.code
+        ? [h('button', { class: 'btn big fucsia', id: 'to-lobby', onclick: clickable(() => app.toLobby()) }, 'VOLVER A LA SALA'),
+          h('button', { class: 'btn', id: 'to-home', onclick: clickable(() => app.quit()) }, 'Salir')]
+        : [h('button', { class: 'btn big fucsia', id: 'again', onclick: clickable(() => app.play()) }, 'OTRA'),
+          h('button', { class: 'btn', id: 'to-shop', onclick: clickable(() => { app.quit(); show('shop'); }) }, 'Tienda'),
+          h('button', { class: 'btn celeste', id: 'to-home', onclick: clickable(() => app.quit()) }, 'Inicio')]))));
   }
 
-  const screens = { home, shop, talents, missions, achievements, daily, help, settings };
+  const screens = { home, shop, talents, missions, achievements, daily, help, settings, top };
   function show(name) { previews = []; screens[name](); }
 
-  Q.ui = { init(a) { app = a; }, show, home, choose, pause, results, clear() { previews = []; mount('', null); }, animate, toast, get current() { return current; } };
+  Q.ui = { init(a) { app = a; }, show, home, gate, rooms, lobby, refresh, chatLine, choose, liveChoose, matchMenu, pause, results, clear() { previews = []; mount('', null); }, animate, toast, get current() { return current; } };
 })(window.Q);

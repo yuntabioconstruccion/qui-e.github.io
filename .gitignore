@@ -2,3 +2,5 @@
 Thumbs.db
 node_modules/
 _site/
+ranking.json
+ranking.json.*

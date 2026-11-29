@@ -67,7 +67,7 @@ button:focus-visible { outline: 4px solid var(--celeste); outline-offset: 3px; }
 .mode small { display: block; font: 12px "Segoe UI", system-ui, sans-serif; }
 .modetext { min-height: 2.8em; max-width: 34em; margin-bottom: 10px; }
 .hero { text-align: center; }
-.hero canvas { width: min(100%, 38vh, 340px); aspect-ratio: 1; display: block; margin: 0 auto; }
+.hero canvas { width: min(100%, 30vh, 300px); aspect-ratio: 1; display: block; margin: 0 auto; }
 .hero h2 { font: 400 32px var(--titular); }
 .hero p { margin-bottom: 12px; opacity: .85; }
 .nav { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
@@ -107,6 +107,59 @@ button:focus-visible { outline: 4px solid var(--celeste); outline-offset: 3px; }
 .day.got { background: #2c6b12; }
 .day.now { background: var(--amarillo); color: var(--tinta); transform: scale(1.08); }
 .howto { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+
+/* ---------- en línea ---------- */
+.go { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+.duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 22px; align-items: start; }
+.duo .box { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; min-width: 0; }
+.field { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; font-family: var(--gorda); flex-wrap: wrap; }
+input { font: 17px var(--gorda); width: 15em; max-width: 100%; background: #fff; color: var(--tinta); border: 3px solid var(--tinta); border-radius: 4px; padding: 8px 10px; user-select: text; }
+input:focus-visible { outline: 4px solid var(--celeste); outline-offset: 2px; }
+.pair { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.btn.small { font-size: 13px; padding: 5px 12px; box-shadow: 3px 3px 0 var(--tinta); }
+.problem { background: var(--fucsia); border: 3px solid var(--tinta); border-radius: 4px; padding: 8px 14px; font-weight: 700; margin-bottom: 14px; }
+.fine { font-size: 14px; opacity: .8; margin-top: 14px; }
+.duo .fine, .openrooms .fine { margin: 0; }
+#roomlist { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.roomrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--tinta); border-radius: 4px; padding: 6px 10px; text-align: left; }
+.roomrow small { display: block; font-size: 12px; opacity: .8; }
+.openrooms { margin: 14px auto 0; max-width: 340px; background: var(--mesa); border: 3px solid var(--tinta); box-shadow: 5px 5px 0 var(--tinta); border-radius: 6px; padding: 8px 12px 12px; }
+.openrooms h3 { font: 400 22px var(--titular); color: var(--celeste); margin-bottom: 6px; }
+button.who { cursor: pointer; display: flex; align-items: baseline; gap: 10px; color: inherit; }
+button.who b { font: 400 22px var(--titular); }
+button.who small { font-size: 12px; opacity: .75; text-decoration: underline; }
+button.who:focus-visible { outline: 4px solid var(--celeste); outline-offset: 2px; }
+.gate { display: flex; align-items: safe center; justify-content: center; padding: 20px; }
+.gate form { display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; }
+.gate .claim { margin: 0; }
+.gate input { font-size: 26px; text-align: center; }
+.roomhead { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
+.code { font-size: 58px; }
+.tag { font-family: var(--gorda); background: var(--tinta); border: 3px solid var(--celeste); border-radius: 30px; padding: 4px 14px; font-size: 13px; }
+input.link { font: 14px "Segoe UI", system-ui, sans-serif; width: 24em; }
+.people { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.people li { background: var(--tinta); border: 3px solid var(--celeste); border-radius: 30px; padding: 4px 16px; }
+.people li.me { border-color: var(--amarillo); }
+.people small { margin-left: 8px; opacity: .75; }
+.crown { margin-right: 6px; }
+.chatlog { width: 100%; height: 260px; overflow-y: auto; background: var(--tinta); border-radius: 4px; padding: 10px 12px; user-select: text; overflow-wrap: anywhere; }
+.chatlog b { color: var(--celeste); }
+.chatlog .system { opacity: .65; font-size: 13px; }
+.chatform { display: flex; gap: 10px; width: 100%; }
+.chatform input { flex: 1; min-width: 0; font: 16px "Segoe UI", system-ui, sans-serif; }
+.tablewrap { overflow-x: auto; }
+.ranking { width: 100%; border-collapse: collapse; background: var(--mesa); font-family: var(--gorda); }
+.ranking th, .ranking td { padding: 9px 14px; text-align: right; border-bottom: 3px solid var(--tinta); }
+.ranking th { color: var(--celeste); font: 400 19px var(--titular); }
+.ranking th:nth-child(2), .ranking td:nth-child(2) { text-align: left; }
+.ranking tr.me { background: var(--amarillo); color: var(--tinta); }
+
+.live { position: absolute; left: 0; right: 0; bottom: 118px; display: flex; justify-content: center; }
+.live .cards { gap: 14px; flex-wrap: nowrap; }
+.live .card { pointer-events: auto; width: min(200px, 29vw); min-height: 0; padding: 8px 10px; gap: 4px; opacity: .95; box-shadow: 5px 5px 0 var(--tinta); }
+.live .card h3 { font-size: 20px; }
+.live .card p { font-size: 13px; }
+.live .card kbd { font-size: 12px; }
 
 /* ---------- elegir mejora ---------- */
 .choose { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; background: rgba(20,4,31,.72); padding: 20px; }

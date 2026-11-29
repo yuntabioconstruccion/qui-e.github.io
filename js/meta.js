@@ -6,7 +6,8 @@
 
   function newSave() {
     const s = {
-      chapas: 100, trophies: 0, streak: 0, firstWin: '',
+      chapas: 100, trophies: 0, streak: 0, firstWin: '', name: '',
+      profile: { id: '', sig: '', record: { nombre: '', victorias: 0, kills: 0, monedas: 0, puntos: 0, partidas: 0 } },
       owned: { trompo: ['clasico'], cara: ['normal'], estela: ['nada'] },
       equip: { trompo: 'clasico', cara: 'normal', estela: 'nada' },
       talents: { giro: 0, fuerza: 0, velocidad: 0, suerte: 0 },
@@ -137,7 +138,8 @@
   function reward(s, r, today) {
     const M = D.MODES[r.mode];
     const podium = r.mode === 'duelo' || r.mode === 'mostro' ? r.win : r.place <= 3;
-    s.streak = podium ? s.streak + 1 : 0;
+    // En línea se ganan chapas, pero no cambian los trofeos ni la racha.
+    if (!r.friendly) s.streak = podium ? s.streak + 1 : 0;
 
     let placement;
     if (r.mode === 'duelo') placement = r.win ? 40 : 10;
@@ -151,11 +153,11 @@
     total += add('Chapas recogidas', r.chapas);
     const luck = loadout(s).stats.suerte - 1;
     total += add('Buena estrella', total * luck);
-    total += add(`Racha de ${s.streak}`, total * Math.min(5, Math.max(0, s.streak - 1)) * 0.1);
-    if (r.win && s.firstWin !== today) { s.firstWin = today; total += add('Primera victoria del día', 100); }
+    if (!r.friendly) total += add(`Racha de ${s.streak}`, total * Math.min(5, Math.max(0, s.streak - 1)) * 0.1);
+    if (!r.friendly && r.win && s.firstWin !== today) { s.firstWin = today; total += add('Primera victoria del día', 100); }
 
     const before = s.trophies, rankBefore = rankIndex(before);
-    let delta = trophyChange(r);
+    let delta = r.friendly ? 0 : trophyChange(r);
     if (delta < 0 && before < 150) delta = 0;
     s.trophies = Math.max(0, before + delta);
 

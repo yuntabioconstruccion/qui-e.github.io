@@ -15,7 +15,8 @@
   function makeTop(s, id, opts) {
     const st = Object.assign({ giro: 1, fuerza: 1, peso: 1, velocidad: 1, recarga: 1, defensa: 1, suerte: 1 }, opts.stats);
     const t = {
-      id, name: opts.name, isPlayer: !!opts.isPlayer, boss: !!opts.boss,
+      id, name: opts.name, human: !!opts.human, boss: !!opts.boss,
+      tally: { kills: 0, chapas: 0, pickups: 0, canicas: 0, hits: 0, parries: 0, damage: 0 }, pending: null, pendingCount: 0, pendingTime: 0,
       trompo: opts.trompo || 'clasico', cara: opts.cara || 'normal', estela: opts.estela || 'nada',
       stats: st, x: 0, y: 0, vx: 0, vy: 0, up: {}, level: 1, xp: 0,
       maxSpin: R.spin * st.giro, spin: R.spin * st.giro, r: R.radius, grow: 0,
@@ -24,14 +25,24 @@
       alive: true, kills: 0, lastBy: null, lastAt: -99, gap: new Map(), orbit: 0, angle: s.random() * 6,
       input: { dx: 0, dy: 0, dash: false, brace: false }, brain: null,
     };
-    if (!t.isPlayer) {
-      const styleName = opts.style || s.random.pick(Object.keys(D.STYLES));
-      t.brain = {
-        styleName, style: D.STYLES[styleName], skill: opts.skill, next: s.random() * 0.3, dashWait: 1 + s.random() * 3,
-        braceFor: 0, seen: -1, wander: s.random() * 6, target: null,
-      };
-    }
+    if (!t.human) t.brain = makeBrain(s, opts.style, opts.skill);
     return t;
+  }
+
+  function makeBrain(s, style, skill) {
+    const styleName = style || s.random.pick(Object.keys(D.STYLES));
+    return {
+      styleName, style: D.STYLES[styleName], skill, next: s.random() * 0.3, dashWait: 1 + s.random() * 3,
+      braceFor: 0, seen: -1, wander: s.random() * 6, target: null,
+    };
+  }
+
+  /** Cuando un amigo se desconecta, un bot sigue girando su trompo. */
+  function botTakeover(s, t) {
+    if (!t.human) return;
+    t.human = false;
+    t.pending = null; t.pendingCount = 0;
+    t.brain = makeBrain(s, 'vivo', 0.5);
   }
 
   /** Dificultad según los trofeos: los rivales mejoran contigo. */
@@ -43,20 +54,20 @@
     const random = rng(opts.seed === undefined ? 1 : opts.seed);
     const trophies = opts.trophies || 0;
     const s = {
-      mode, random, t: 0, over: false, result: null, events: [], pending: null, pendingCount: 0,
+      mode, random, t: 0, over: false, result: null, results: {}, events: [], live: !!opts.live,
       radius: M.radius, ring: { x: 0, y: 0, r: M.radius }, phase: 0, phaseT: 0, nextRing: null,
       tops: [], pickups: [], blocks: [], hazards: [], fires: [], eventTimer: 14, nextId: 1, dashSeq: 0,
       alive: 0, player: null, focus: 0, firstBlood: false,
-      tally: { kills: 0, chapas: 0, pickups: 0, canicas: 0, hits: 0, parries: 0, damage: 0 },
+      // Atajos al jugador de esta pantalla.
+      get pending() { return this.player ? this.player.pending : null; },
+      get tally() { return this.player ? this.player.tally : null; },
     };
     const base = skillFor(trophies);
     const names = random.shuffle(D.BOT_NAMES);
-    const list = [];
-    if (opts.player) {
-      const p = makeTop(s, s.nextId++, Object.assign({ isPlayer: true, name: 'Tú' }, opts.player));
-      s.player = p;
-      list.push(p);
-    }
+    const humans = opts.humans || (opts.player ? [opts.player] : []);
+    const list = humans.map((h) => makeTop(s, s.nextId++, Object.assign({ name: 'Tú' }, h, { human: true })));
+    // El primero es quien tiene la partida en su pantalla.
+    s.player = list[0] || null;
     if (mode === 'mostro') {
       const boss = makeTop(s, s.nextId++, {
         name: 'EL MOSTRO', boss: true, trompo: 'plomo', cara: 'parche', style: 'bravo', skill: clamp(base + 0.1, 0.4, 0.95),
@@ -65,8 +76,9 @@
       boss.r = 78;
       list.push(boss);
     }
+    const fill = opts.bots !== false || mode === 'mostro';
     let n = 0;
-    while (list.length < M.players) {
+    while (fill && list.length < M.players) {
       const skill = clamp(base + random.range(-0.16, 0.16), 0.08, 0.96);
       const rich = Math.min(D.TROMPOS.length, 3 + Math.floor(trophies / 180));
       const skin = D.TROMPOS[random.int(0, rich - 1)];
@@ -75,6 +87,9 @@
         stats: skin.id === 'oro' ? { giro: 1.05 } : skin.stats,
       }));
     }
+    // Sin bots, la mesa se encoge para que los amigos se encuentren.
+    if (!fill) s.radius = s.ring.r = clamp(M.radius * Math.sqrt(list.length / M.players), 560, M.radius);
+    const size = s.radius;
     if (mode === 'mostro') {
       for (const t of list) if (!t.boss) { t.maxSpin *= 1.35; t.spin = t.maxSpin; t.stats.fuerza *= 1.25; }
     }
@@ -83,7 +98,7 @@
     const order = random.shuffle(list);
     order.forEach((t, i) => {
       const a = (i / order.length) * Math.PI * 2 + random() * 0.1;
-      const d = t.boss ? 0 : M.radius * (mode === 'duelo' ? 0.55 : 0.72);
+      const d = t.boss ? 0 : size * (mode === 'duelo' ? 0.55 : 0.72);
       t.x = Math.cos(a) * d; t.y = Math.sin(a) * d;
     });
     s.tops = list;
@@ -91,12 +106,12 @@
 
     const blocks = mode === 'duelo' ? 0 : mode === 'mostro' ? 5 : 11;
     for (let i = 0, guard = 0; i < blocks && guard < 300; guard++) {
-      const a = random() * 6.283, d = random.range(0.12, 0.86) * M.radius;
+      const a = random() * 6.283, d = random.range(0.12, 0.86) * size;
       const o = { x: Math.cos(a) * d, y: Math.sin(a) * d, r: 38, kind: i % 3 === 0 ? 'resorte' : 'ladrillo', pulse: 0 };
       if (list.some((t) => U.dist(t, o) < 160) || s.blocks.some((b) => U.dist(b, o) < 200)) continue;
       s.blocks.push(o); i++;
     }
-    const scale = (M.radius / 1150) ** 2;
+    const scale = (size / 1150) ** 2;
     scatter(s, 'canica', Math.round(150 * scale) + 12);
     scatter(s, 'chapa', Math.round(36 * scale) + 3);
     scatter(s, 'pila', Math.round(8 * scale) + 1);
@@ -143,27 +158,34 @@
       t.xp -= XP(t.level);
       t.level++;
       s.events.push({ type: 'level', top: t });
-      if (t.isPlayer) s.pendingCount++;
+      if (t.human) t.pendingCount++;
       else {
         const o = offer(s, t);
         if (o.length) applyUpgrade(s, t, o[0]);
       }
     }
-    if (t.isPlayer && s.pendingCount && !s.pending) {
-      const o = offer(s, t);
-      if (o.length) s.pending = o; else s.pendingCount = 0;
-    }
+    if (t.human) deal(s, t);
   }
-  function chooseUpgrade(s, id) {
-    if (!s.pending || !s.pending.includes(id)) return false;
-    applyUpgrade(s, s.player, id);
-    s.pendingCount--;
-    s.pending = null;
-    if (s.pendingCount > 0) {
-      const o = offer(s, s.player);
-      if (o.length) s.pending = o; else s.pendingCount = 0;
-    }
+  /** Reparte las tres cartas de la siguiente subida de nivel. */
+  function deal(s, t) {
+    if (!t.pendingCount || t.pending) return;
+    const o = offer(s, t);
+    if (o.length) { t.pending = o; t.pendingTime = 0; } else t.pendingCount = 0;
+  }
+  function chooseUpgrade(s, id, t) {
+    t = t || s.player;
+    if (!t || !t.pending || !t.pending.includes(id)) return false;
+    applyUpgrade(s, t, id);
+    t.pendingCount--;
+    t.pending = null;
+    deal(s, t);
     return true;
+  }
+
+  /** El amigo volvió: recupera su trompo. */
+  function humanReturn(s, t) {
+    t.human = true; t.brain = null;
+    t.input.dx = t.input.dy = 0; t.input.brace = t.input.dash = false;
   }
 
   /** Quita giro a un trompo y recuerda quién fue, para anotarle la baja. */
@@ -174,7 +196,7 @@
     t.spin -= real;
     if (by && by !== t) {
       t.lastBy = by; t.lastAt = s.t;
-      if (by.isPlayer) s.tally.damage += real;
+      by.tally.damage += real;
       const steal = up(by, 'sangre');
       if (steal && by.alive) by.spin = Math.min(by.maxSpin, by.spin + real * 0.14 * steal);
     }
@@ -192,6 +214,7 @@
     if (!t.alive) return;
     t.alive = false;
     t.spin = 0;
+    t.pending = null; t.pendingCount = 0;
     s.alive--;
     const killer = t.lastBy && s.t - t.lastAt < 4.5 && t.lastBy !== t ? t.lastBy : null;
     t.place = s.alive + 1;
@@ -203,7 +226,7 @@
         resize(killer);
         gainXp(s, killer, 5 + t.level);
       }
-      if (killer.isPlayer) s.tally.kills++;
+      killer.tally.kills++;
     }
     const drops = t.boss ? 40 : 6 + t.level * 2;
     for (let i = 0; i < drops; i++) {
@@ -303,7 +326,7 @@
       hurt(s, a, 9 * power(b), b, false);
       knock(a, -nx, -ny, 620);
       b.dashCharges = maxCharges(b); b.dashTimer = 0;
-      if (b.isPlayer) s.tally.parries++;
+      b.tally.parries++;
       s.events.push({ type: 'parry', top: b, from: a, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
       return;
     }
@@ -315,7 +338,7 @@
       a.dashHit = true;
       knock(b, nx, ny, (b.brace ? 120 : 360) * power(a) * (a.boss ? 0.8 : 1));
       a.vx *= 0.35; a.vy *= 0.35; a.dash = Math.min(a.dash, 0.05);
-      if (a.isPlayer) s.tally.hits++;
+      a.tally.hits++;
       s.events.push({ type: 'clash', top: a, other: b, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, amount: real });
       const wave = up(a, 'onda');
       if (wave) {
@@ -365,7 +388,7 @@
         a.vx -= nx * impulse * (mb / (ma + mb)) * 1.3; a.vy -= ny * impulse * (mb / (ma + mb)) * 1.3;
         b.vx += nx * impulse * (ma / (ma + mb)) * 1.3; b.vy += ny * impulse * (ma / (ma + mb)) * 1.3;
         a.stun = Math.max(a.stun, 0.1); b.stun = Math.max(b.stun, 0.1);
-        s.events.push({ type: 'bump', x: a.x + nx * a.r, y: a.y + ny * a.r, force: closing, player: a.isPlayer || b.isPlayer });
+        s.events.push({ type: 'bump', x: a.x + nx * a.r, y: a.y + ny * a.r, force: closing, top: a, other: b });
         // Se calcula antes de que un golpe cambie el estado del otro.
         const aFirst = a.dash > 0 || (b.dash <= 0 && va >= vb);
         const first = aFirst ? a : b, second = aFirst ? b : a;
@@ -383,10 +406,10 @@
         if (o.kind === 'resorte') {
           a.vx = nx * 620; a.vy = ny * 620; a.stun = 0.3; a.dash = 0;
           o.pulse = 1;
-          s.events.push({ type: 'spring', x: o.x, y: o.y, player: a.isPlayer });
+          s.events.push({ type: 'spring', x: o.x, y: o.y, top: a });
         } else if (into < 0) {
           a.vx -= nx * into * 1.7; a.vy -= ny * into * 1.7;
-          if (into < -420) { hurt(s, a, -into / 220, null, false); a.stun = 0.25; a.dash = 0; s.events.push({ type: 'wall', x: o.x + nx * o.r, y: o.y + ny * o.r, player: a.isPlayer }); }
+          if (into < -420) { hurt(s, a, -into / 220, null, false); a.stun = 0.25; a.dash = 0; s.events.push({ type: 'wall', x: o.x + nx * o.r, y: o.y + ny * o.r, top: a }); }
         }
       }
     }
@@ -410,9 +433,8 @@
   }
 
   function collect(s, t, p) {
-    const mine = t.isPlayer;
-    if (p.kind === 'canica') { gainXp(s, t, 1); t.spin = Math.min(t.maxSpin, t.spin + 0.35); if (mine) s.tally.canicas++; }
-    else if (p.kind === 'chapa') { if (mine) { s.tally.chapas++; s.tally.pickups++; } else gainXp(s, t, 1); }
+    if (p.kind === 'canica') { gainXp(s, t, 1); t.spin = Math.min(t.maxSpin, t.spin + 0.35); t.tally.canicas++; }
+    else if (p.kind === 'chapa') { if (t.human) { t.tally.chapas++; t.tally.pickups++; } else gainXp(s, t, 1); }
     else if (p.kind === 'pila') t.spin = Math.min(t.maxSpin, t.spin + t.maxSpin * 0.28);
     let prize = null;
     if (p.kind === 'caja') {
@@ -441,7 +463,7 @@
       let taken = false;
       for (const t of s.tops) {
         if (!t.alive || t.boss || p.age < 0.35) continue;
-        const reach = t.r + 14 + 58 * up(t, 'iman') + (t.isPlayer ? 14 : 0);
+        const reach = t.r + 14 + 58 * up(t, 'iman') + (t.human ? 14 : 0);
         const dx = t.x - p.x, dy = t.y - p.y;
         if (p.magnet !== t && (Math.abs(dx) > reach || Math.abs(dy) > reach)) continue;
         const d = Math.hypot(dx, dy) || 0.01;
@@ -459,7 +481,7 @@
 
   function chancla(s, target, owner, fuse) {
     s.hazards.push({ kind: 'chancla', x: target.x + target.vx * 0.5, y: target.y + target.vy * 0.5, r: 135, t: 0, fuse: fuse || 1.5, owner });
-    s.events.push({ type: 'warn', kind: 'chancla', onPlayer: target.isPlayer });
+    s.events.push({ type: 'warn', kind: 'chancla', top: target });
   }
 
   function randomEvent(s) {
@@ -467,7 +489,8 @@
     if (!alive.length) return;
     const roll = s.random();
     if (roll < 0.5) {
-      const p = s.player && s.player.alive && s.random() < 0.3 ? s.player : s.random.pick(alive);
+      const people = alive.filter((t) => t.human);
+      const p = people.length && s.random() < 0.3 ? s.random.pick(people) : s.random.pick(alive);
       chancla(s, p, null);
       if (s.mode === 'caos') { chancla(s, s.random.pick(alive), null, 1.9); chancla(s, s.random.pick(alive), null, 2.3); }
     } else if (roll < 0.75 && s.mode !== 'duelo') {
@@ -551,25 +574,40 @@
     }
   }
 
+  function resultFor(s, p) {
+    const boss = s.tops.find((t) => t.boss);
+    const win = s.over && (s.mode === 'mostro' ? !boss.alive : p.alive);
+    let place = p.alive ? (s.over ? 1 : s.alive) : p.place;
+    if (s.mode === 'mostro') place = win ? 1 : 2;
+    return Object.assign({}, p.tally, {
+      mode: s.mode, place, total: s.mode === 'mostro' ? 2 : s.tops.length, win, level: p.level, time: s.t,
+      kills: p.kills, bossDamage: boss ? 1 - Math.max(0, boss.spin) / boss.maxSpin : 0, friendly: s.live,
+    });
+  }
+
   function finish(s) {
     s.over = true;
-    s.pending = null;
-    const p = s.player;
-    if (!p) return;
-    const boss = s.tops.find((t) => t.boss);
-    const win = s.mode === 'mostro' ? p.alive && !boss.alive : p.alive;
-    let place = p.alive ? 1 : p.place;
-    if (s.mode === 'mostro') place = win ? 1 : 2;
-    s.result = Object.assign({}, s.tally, {
-      mode: s.mode, place, total: s.mode === 'mostro' ? 2 : s.tops.length, win, level: p.level, time: s.t,
-      kills: p.kills, bossDamage: boss ? 1 - Math.max(0, boss.spin) / boss.maxSpin : 0,
-    });
-    s.events.push({ type: 'over', win });
+    for (const p of s.tops) {
+      if (!p.human) continue;
+      p.pending = null;
+      s.results[p.id] = resultFor(s, p);
+    }
+    if (!s.player) return;
+    s.result = s.results[s.player.id];
+    s.events.push({ type: 'over', win: s.result.win });
   }
 
   function step(s, dt) {
-    if (s.over || s.pending) return;
+    // Jugando solo, la partida espera a que elijas. Entre amigos no se detiene.
+    if (s.over || (!s.live && s.pending)) return;
     s.t += dt;
+    if (s.live) {
+      for (const t of s.tops) {
+        if (!t.pending) continue;
+        t.pendingTime += dt;
+        if (t.pendingTime > 12) chooseUpgrade(s, s.random.pick(t.pending), t);
+      }
+    }
     s.focus = s.player ? clamp((s.t - 20) / 200, 0, 0.25) : 0;
     moveRing(s, dt);
     const M = D.MODES[s.mode];
@@ -602,13 +640,15 @@
     if (s.random() < dt * 2.4 * (s.ring.r / 1150) && s.pickups.length < 230) scatter(s, s.random() < 0.8 ? 'canica' : s.random() < 0.6 ? 'chapa' : 'pila', 1);
     const fallen = s.tops.filter((t) => t.alive && t.spin <= 0).sort((a, b) => a.spin - b.spin);
     for (const t of fallen) if (s.alive > 1) eliminate(s, t, t.outside ? 'fuera' : 'giro'); else t.spin = 0.1;
+    const people = s.tops.filter((t) => t.human);
+    const gone = people.length > 0 && !people.some((t) => t.alive);
     if (s.mode === 'mostro') {
       const boss = s.tops.find((t) => t.boss);
-      if (!boss.alive || (s.player ? !s.player.alive : s.alive <= 1)) finish(s);
-    } else if (s.alive <= 1 || (s.player && !s.player.alive)) finish(s);
+      if (!boss.alive || (people.length ? gone : s.alive <= 1)) finish(s);
+    } else if (s.alive <= 1 || gone) finish(s);
   }
 
-  Object.assign(Q, { RULES: R, XP, createMatch, step, chooseUpgrade, applyUpgrade, eliminate, hurt, skillFor, dashCooldown, maxCharges });
+  Object.assign(Q, { RULES: R, XP, createMatch, step, chooseUpgrade, applyUpgrade, botTakeover, humanReturn, resultFor, eliminate, hurt, skillFor, dashCooldown, maxCharges });
 })(
   typeof window !== 'undefined' ? window.Q : module.exports,
   typeof window !== 'undefined' ? window.Q : require('./core.js'),
